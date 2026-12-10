@@ -1,0 +1,9 @@
+# Large downloaded/quantized GGUF weights and local build trees
+models/
+llama.cpp/
+deps/
+*.gguf
+*.bin
+*.log
+__pycache__/
+.DS_Store

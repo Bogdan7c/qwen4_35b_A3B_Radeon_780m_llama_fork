@@ -1,0 +1,31 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "llama-cpp": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local llama.cpp (Qwen4 1M)",
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "apiKey": "sk-local",
+        "timeout": 600000,
+        "chunkTimeout": 120000
+      },
+      "models": {
+        "Qwen4-35B-A3B-Uncensored": {
+          "name": "Qwen4-35B-A3B-Uncensored (1M Turbo)",
+          "tool_call": true,
+          "reasoning": true,
+          "options": {
+            "id_slot": 0
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 32768
+          }
+        }
+      }
+    }
+  },
+  "model": "llama-cpp/Qwen4-35B-A3B-Uncensored",
+  "small_model": "llama-cpp/Qwen4-35B-A3B-Uncensored"
+}
