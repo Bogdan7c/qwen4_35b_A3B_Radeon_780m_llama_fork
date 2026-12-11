@@ -13,8 +13,13 @@
       "models": {
         "Qwen4-35B-A3B-Uncensored": {
           "name": "Qwen4-35B-A3B-Uncensored (1M Turbo)",
+          "attachment": true,
           "tool_call": true,
           "reasoning": true,
+          "modalities": {
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
           "options": {
             "id_slot": 0
           },

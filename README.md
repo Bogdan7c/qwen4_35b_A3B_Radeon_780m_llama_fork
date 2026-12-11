@@ -79,7 +79,7 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 # 2. Склонировать llama.cpp на проверенный коммит, применить патчи и собрать с Vulkan + Native
 ./scripts/setup-llama.sh
 
-# 3. Скачать AD-Q4_K_M (Shard 1) + AD-Q5_K_M PLE (Shard 2), посчитать imatrix и собрать AD-Q4_K_M-Turbo
+# 3. Скачать AD-Q4_K_M (Shard 1) + AD-Q5_K_M PLE (Shard 2) + vision-проектор mmproj (FP16), посчитать imatrix и собрать AD-Q4_K_M-Turbo
 ./scripts/build-turbo-model.sh
 
 # 4. Запустить сервер (Web UI + OpenAI-совместимый API на http://127.0.0.1:8080)
@@ -89,6 +89,7 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 > **Примечание по `build-turbo-model.sh`:**
 > - По умолчанию качает более точный Shard 2 (PLE-таблицу) от `AD-Q5_K_M` (`14.31 GiB`). Если хотите сэкономить 1.2 GiB диска, можно запустить `PLE_TIER=Q4_K_M ./scripts/build-turbo-model.sh` (`13.11 GiB`).
 > - Промежуточный исходный `AD-Q4_K_M-00001-of-00002.gguf` удаляется автоматически после сборки `Turbo`; чтобы сохранить его — `KEEP_RAW_Q4=1 ./scripts/build-turbo-model.sh`.
+> - По умолчанию также скачивается FP16 vision-проектор `models/mmproj-Qwen4-35B-A3B-F16.gguf` (`0.84 GiB`, нативный FP16 на Radeon 780M) для работы с картинками; чтобы пропустить его — `SKIP_MMPROJ=1`.
 
 ---
 
@@ -118,13 +119,15 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
     }'
   ```
 
-### 2. Интерактивный CLI
+### 2. Интерактивный CLI (текст + картинки)
 
 ```bash
 ./start-cli.sh
+# или сразу с изображением:
+./start-cli.sh --image path/to/screenshot.png -p "Что на этом скриншоте?"
 ```
 
-Все оптимизации (1M контекст, Vulkan, MTP `n_max=2`, `QWEN4_MTP_HEAD=q5_k:104000`, `GGML_VK_MAX_NODES_PER_SUBMIT=10000`) уже прописаны внутри скрипта.
+Все оптимизации (1M контекст, Vulkan, MTP `n_max=2`, `QWEN4_MTP_HEAD=q5_k:104000`, `GGML_VK_MAX_NODES_PER_SUBMIT=10000`) и vision-проектор (`-mm`) уже прописаны внутри скрипта.
 
 ### 3. Подключение к OpenCode
 
@@ -144,7 +147,7 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 
 **Почему в `configs/opencode.json` стоят именно эти параметры:**
 - `"timeout": 600000` (10 мин) и `"chunkTimeout": 120000`: на больших контекстах (`50K–100K+` токенов) первичный prefill идёт `~240 t/s` — увеличенный таймаут не даёт OpenCode обрывать длинный запрос.
-- `"tool_call": true` и `"reasoning": true`: работают из коробки благодаря флагу `--jinja` в `start-server.sh`.
+- `"tool_call": true`, `"reasoning": true`, `"attachment": true` и `"modalities": { "input": ["text", "image"], "output": ["text"] }`: включают инструменты, рассуждения и отправку скриншотов/картинок (без `attachment` + `modalities` OpenCode по умолчанию считает кастомный OpenAI-совместимый провайдер чисто текстовым; после обновления конфига перезапустите OpenCode или выполните `/reload`).
 - `"id_slot": 0`: при `-np 1` фиксирует KV-кэш префикса между шагами агента.
 - *Совет про `small_model`*: OpenCode шлёт короткие фоновые запросы (например, генерация заголовка сессии) на `small_model`. При одном слоте (`-np 1`) смена системного промпта может сбросить KV-кэш основного чата — если заметите лишний prefill после первого сообщения, можно отключить автозаголовки в OpenCode или назначить лёгкую внешнюю модель на `small_model`.
 
@@ -157,6 +160,7 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 | `GGML_VK_MMV_ID_SUB_ROWS` | `8` | Число строк на workgroup в B-hoisted `MUL_MAT_ID` для `k=512` (`ffn_down_exps`). |
 | `GGML_VK_DISABLE_GDN_CPY_FUSION` | *(не задано)* | Задайте `1`, чтобы отключить фьюзинг `GATED_DELTA_NET_CPY` для A/B проверки побитовой точности. |
 | `MODEL` | `.../AD-Q4_K_M-Turbo-...` | Переопределить путь к GGUF-модели для `start-server.sh` / `start-cli.sh`. |
+| `MMPROJ` | `.../mmproj-Qwen4-35B-A3B-F16.gguf` | Путь к vision-проектору (`-mm`). Автоматически подключается, если файл существует; задайте `MMPROJ=off`, чтобы запускать в text-only режиме и сэкономить `~0.9 GiB` GTT. |
 
 - **Переключиться на нетронутый стоковый `AD-Q5_K_M`** (если скачан в `models/Qwen4-35B-A3B-Uncensored-AD-Q5_K_M/`):
   ```bash
@@ -224,7 +228,7 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 │   ├── build-turbo-model.sh                # Скачивание, imatrix и сборка AD-Q4_K_M-Turbo
 │   └── calib_corpus.txt                    # Калибровочный корпус (EN + RU + C++/Python) для imatrix
 ├── configs/
-│   └── opencode.json                       # Готовый конфиг для OpenCode (1M ctx, tool_call, reasoning)
+│   └── opencode.json                       # Готовый конфиг для OpenCode (1M ctx, vision, tool_call, reasoning)
 ├── start-server.sh                         # Запуск Web UI + OpenAI API на полном контексте 1M
 ├── start-cli.sh                            # Запуск интерактивного CLI на полном контексте 1M
 ├── .gitignore                              # Исключает models/, llama.cpp/, deps/, *.gguf

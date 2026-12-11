@@ -17,12 +17,14 @@ HF_BASE="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve
 # PLE_TIER=Q5_K_M (14.31 GiB, higher PLE precision, default) or Q4_K_M (13.11 GiB)
 PLE_TIER="${PLE_TIER:-Q5_K_M}"
 KEEP_RAW_Q4="${KEEP_RAW_Q4:-0}"
+SKIP_MMPROJ="${SKIP_MMPROJ:-0}"
 THREADS="${THREADS:-$(nproc)}"
 
 RAW_DIR="${MODELS_DIR}/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M"
 PLE_DIR="${MODELS_DIR}/Qwen4-35B-A3B-Uncensored-AD-${PLE_TIER}"
 OUT_DIR="${MODELS_DIR}/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-Turbo"
 IMATRIX_FILE="${MODELS_DIR}/qwen4_imatrix.gguf"
+MMPROJ_FILE="${MODELS_DIR}/mmproj-Qwen4-35B-A3B-F16.gguf"
 
 RAW_S1="${RAW_DIR}/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf"
 RAW_S2="${RAW_DIR}/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00002-of-00002.gguf"
@@ -91,7 +93,17 @@ LLAMA_QUANT_ONLY_SPLIT0=1 "${BIN_DIR}/llama-quantize" \
 
 ln -sf "../Qwen4-35B-A3B-Uncensored-AD-${PLE_TIER}/Qwen4-35B-A3B-Uncensored-AD-${PLE_TIER}-00002-of-00002.gguf" "${OUT_S2}"
 
-# 5. Clean up intermediate raw Shard 1 & imatrix unless KEEP_RAW_Q4=1
+# 5. Download FP16 vision projector (native FP16 on RDNA 3 Radeon 780M)
+if [[ "${SKIP_MMPROJ}" != "1" ]]; then
+  if [[ ! -f "${MMPROJ_FILE}" ]]; then
+    echo "==> Downloading FP16 vision projector (0.84 GiB)..."
+    curl -fL -C - "${HF_BASE}/mmproj-Qwen4-35B-A3B-F16.gguf" -o "${MMPROJ_FILE}"
+  else
+    echo "==> Reusing existing vision projector: ${MMPROJ_FILE}"
+  fi
+fi
+
+# 6. Clean up intermediate raw Shard 1 & imatrix unless KEEP_RAW_Q4=1
 if [[ "${KEEP_RAW_Q4}" != "1" ]]; then
   echo "==> Removing intermediate raw AD-Q4_K_M Shard 1 & imatrix (set KEEP_RAW_Q4=1 to retain)..."
   rm -f "${IMATRIX_FILE}"
@@ -104,4 +116,5 @@ fi
 
 echo "==> Ready! Final model:"
 ls -lh "${OUT_S1}" "${OUT_S2}"
+[[ -f "${MMPROJ_FILE}" ]] && ls -lh "${MMPROJ_FILE}"
 echo "Launch with: ./start-server.sh"

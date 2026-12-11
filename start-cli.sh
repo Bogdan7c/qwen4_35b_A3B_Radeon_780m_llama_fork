@@ -4,12 +4,23 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 LLAMA_CLI="${SCRIPT_DIR}/llama.cpp/build/bin/llama-cli"
 MODEL="${MODEL:-${SCRIPT_DIR}/models/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-Turbo/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-Turbo-00001-of-00002.gguf}"
+MMPROJ="${MMPROJ:-${SCRIPT_DIR}/models/mmproj-Qwen4-35B-A3B-F16.gguf}"
+
+MMPROJ_ARGS=()
+if [[ "${MMPROJ}" != "off" && "${MMPROJ}" != "none" && -n "${MMPROJ}" ]]; then
+  if [[ -f "${MMPROJ}" ]]; then
+    MMPROJ_ARGS=(-mm "${MMPROJ}")
+  else
+    echo "WARNING: Vision projector not found at ${MMPROJ} — running text-only (set MMPROJ=off to silence)." >&2
+  fi
+fi
 
 export GGML_VK_MAX_NODES_PER_SUBMIT="${GGML_VK_MAX_NODES_PER_SUBMIT:-10000}"
 export QWEN4_MTP_HEAD="${QWEN4_MTP_HEAD:-q5_k:104000}"
 
 exec "${LLAMA_CLI}" \
   -m "${MODEL}" \
+  "${MMPROJ_ARGS[@]}" \
   -c 1048576 \
   -ngl 99 \
   -fa on \
