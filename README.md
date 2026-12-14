@@ -82,8 +82,14 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 # 3. Скачать AD-Q4_K_M (Shard 1) + AD-Q5_K_M PLE (Shard 2) + vision-проектор mmproj (FP16), посчитать imatrix и собрать AD-Q4_K_M-Turbo
 ./scripts/build-turbo-model.sh
 
-# 4. Запустить сервер (Web UI + OpenAI-совместимый API на http://127.0.0.1:8080)
+# 4. Один раз зарегистрировать локальную модель в OpenCode (безопасно мержит в opencode.jsonc)
+./setup-opencode.sh
+
+# 5. Запустить сервер (Web UI + OpenAI-совместимый API на http://127.0.0.1:8080)
 ./start-server.sh
+
+# 6. Остановить сервер и полностью выгрузить модель из GTT/RAM
+./stop-server.sh
 ```
 
 > **Примечание по `build-turbo-model.sh`:**
@@ -99,6 +105,12 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 
 ```bash
 ./start-server.sh
+```
+
+Остановить сервер и полностью выгрузить модель (и KV-кэш) из GPU GTT и RAM:
+
+```bash
+./stop-server.sh
 ```
 
 - Web UI откроется в браузере по адресу `http://127.0.0.1:8080`.
@@ -131,25 +143,29 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 
 ### 3. Подключение к OpenCode
 
-В репозитории уже лежит готовый конфиг [`configs/opencode.json`](configs/opencode.json).
+В репозитории есть скрипт [`setup-opencode.sh`](setup-opencode.sh) и шаблон [`configs/opencode.json`](configs/opencode.json) (под актуальную схему OpenCode v2).
 
-1. Запустите локальный сервер:
+1. **Один раз** зарегистрируйте провайдера `llama-cpp` в OpenCode (скрипт безопасно вливает секцию `providers.llama-cpp` в ваш `~/.config/opencode/opencode.jsonc` или `opencode.json`, делает бэкап `.qwen4.backup`, не трогает существующие провайдеры/MCP/плагины и сразу выполняет `opencode reload`):
+   ```bash
+   ./setup-opencode.sh
+   ```
+   - По умолчанию ваша текущая облачная модель по умолчанию **не меняется** — локальная модель просто появляется в списке `/models`.
+   - Чтобы сделать её моделью по умолчанию: `./setup-opencode.sh --set-default`.
+   - Чтобы удалить провайдера из конфига: `./setup-opencode.sh --remove`.
+   - Поддерживает `HOST`/`PORT` (или `--host`/`--port`) и `--config <путь>` (например, для локального `./opencode.json` в проекте).
+2. Запускайте локальный сервер, когда хотите работать локально:
    ```bash
    ./start-server.sh
    ```
-   *(Для более быстрых точечных правок кода без длинного `<think>` можно запускать `./start-server.sh --reasoning off`.)*
-2. Скопируйте конфиг глобально в OpenCode (или положите `opencode.json` в корень вашего проекта):
-   ```bash
-   mkdir -p ~/.config/opencode
-   cp configs/opencode.json ~/.config/opencode/opencode.json
-   ```
-3. Запустите `opencode` — провайдер `Local llama.cpp (Qwen4 1M)` и модель `Qwen4-35B-A3B-Uncensored (1M Turbo)` выберутся автоматически (либо через `/models`).
+   *(Для более быстрых точечных правок кода без длинного `<think>` можно запускать `./start-server.sh --reasoning off`, либо переключать reasoning прямо в OpenCode.)*
+3. Откройте `opencode` и сразу выберите через `/models`: **`Local llama.cpp (Qwen4 1M)` -> `Qwen4-35B-A3B-Uncensored (1M Turbo)`**.
 
-**Почему в `configs/opencode.json` стоят именно эти параметры:**
-- `"timeout": 600000` (10 мин) и `"chunkTimeout": 120000`: на больших контекстах (`50K–100K+` токенов) первичный prefill идёт `~240 t/s` — увеличенный таймаут не даёт OpenCode обрывать длинный запрос.
-- `"tool_call": true`, `"reasoning": true`, `"attachment": true` и `"modalities": { "input": ["text", "image"], "output": ["text"] }`: включают инструменты, рассуждения и отправку скриншотов/картинок (без `attachment` + `modalities` OpenCode по умолчанию считает кастомный OpenAI-совместимый провайдер чисто текстовым; после обновления конфига перезапустите OpenCode или выполните `/reload`).
-- `"id_slot": 0`: при `-np 1` фиксирует KV-кэш префикса между шагами агента.
-- *Совет про `small_model`*: OpenCode шлёт короткие фоновые запросы (например, генерация заголовка сессии) на `small_model`. При одном слоте (`-np 1`) смена системного промпта может сбросить KV-кэш основного чата — если заметите лишний prefill после первого сообщения, можно отключить автозаголовки в OpenCode или назначить лёгкую внешнюю модель на `small_model`.
+**Почему в `configs/opencode.json` стоят именно эти параметры (OpenCode v2):**
+- `"timeout": 600000`, `"headerTimeout": 600000` (10 мин) и `"chunkTimeout": 120000`: на больших контекстах (`50K–100K+` токенов) первичный prefill идёт `~240 t/s` — увеличенные таймауты не дают OpenCode обрывать ожидание первого токена.
+- `"compatibility": { "reasoningField": "reasoning_content", "streamUsage": true }`: корректно мапит поле размышлений и стриминг токенов от `llama-server`.
+- `"capabilities"` (`"tools": true`, `"input": ["text", "image"]`, `"output": ["text"]`, `"reasoning": { "supported": true, "toggle": true, "effort": ["low", "high", "xhigh"] }`): включает инструменты, отправку картинок/скриншотов и управление уровнем рассуждений (уровни `low`/`high`/`xhigh` соответствуют Jinja-шаблону Qwen4).
+- `"body": { "id_slot": 0 }`: при `-np 1` фиксирует KV-кэш префикса между шагами агента.
+- *Совет про фоновые запросы*: если в OpenCode настроен отдельный лёгкий провайдер для заголовков сессий, оставляйте его — при одном слоте (`-np 1`) короткие фоновые запросы с другим системным промптом на локальную модель могут сбрасывать KV-кэш основного чата.
 
 ### 4. Переменные окружения и тонкая настройка
 
@@ -161,6 +177,7 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 | `GGML_VK_DISABLE_GDN_CPY_FUSION` | *(не задано)* | Задайте `1`, чтобы отключить фьюзинг `GATED_DELTA_NET_CPY` для A/B проверки побитовой точности. |
 | `MODEL` | `.../AD-Q4_K_M-Turbo-...` | Переопределить путь к GGUF-модели для `start-server.sh` / `start-cli.sh`. |
 | `MMPROJ` | `.../mmproj-Qwen4-35B-A3B-F16.gguf` | Путь к vision-проектору (`-mm`). Автоматически подключается, если файл существует; задайте `MMPROJ=off`, чтобы запускать в text-only режиме и сэкономить `~0.9 GiB` GTT. |
+| `STOP_TIMEOUT` | `10` | Таймаут (в секундах) корректного завершения `llama-server` по `SIGTERM` в `stop-server.sh` перед принудительным `SIGKILL`. |
 
 - **Переключиться на нетронутый стоковый `AD-Q5_K_M`** (если скачан в `models/Qwen4-35B-A3B-Uncensored-AD-Q5_K_M/`):
   ```bash
@@ -228,8 +245,10 @@ cd qwen4_35b_A3B_Radeon_780m_llama_fork
 │   ├── build-turbo-model.sh                # Скачивание, imatrix и сборка AD-Q4_K_M-Turbo
 │   └── calib_corpus.txt                    # Калибровочный корпус (EN + RU + C++/Python) для imatrix
 ├── configs/
-│   └── opencode.json                       # Готовый конфиг для OpenCode (1M ctx, vision, tool_call, reasoning)
+│   └── opencode.json                       # Шаблон конфига OpenCode v2 (1M ctx, vision, tools, reasoning)
+├── setup-opencode.sh                       # Безопасное добавление локальной модели в OpenCode + reload
 ├── start-server.sh                         # Запуск Web UI + OpenAI API на полном контексте 1M
+├── stop-server.sh                          # Остановка сервера и выгрузка модели из GTT/RAM
 ├── start-cli.sh                            # Запуск интерактивного CLI на полном контексте 1M
 ├── .gitignore                              # Исключает models/, llama.cpp/, deps/, *.gguf
 └── README.md
